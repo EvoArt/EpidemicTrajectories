@@ -78,6 +78,39 @@ end
 See [`examples/cattle_ecoli_iffbs.jl`](examples/cattle_ecoli_iffbs.jl) for a full
 fit that recovers all model parameters from simulated capture-recapture data.
 
+## Fitting in Turing
+
+Loading [Turing.jl](https://github.com/TuringLang/Turing.jl) (0.49) enables a
+Gibbs component for the hidden trajectory. `TrajectoryBlock(data)` declares it
+in the model and `trajectory_gibbs()` resamples it:
+
+```julia
+using EpidemicTrajectories, Turing
+
+data = epidemic_data(; ...)
+loglik = epidemic_loglik(data)
+obs_loglik = epidemic_obs_loglik(data)
+
+@model function cattle(data)
+    α ~ Gamma(1, 1)
+    β ~ Gamma(1, 1)
+    X ~ TrajectoryBlock(data)
+    pars = (; α, β)
+    @addlogprob! loglik(pars, data, X.states) + obs_loglik(pars, data, X.states)
+end
+
+spl = Gibbs((:α, :β) => NUTS(500, 0.8), :X => trajectory_gibbs())
+chn = sample(cattle(data), spl, 2000; nadapts = 500, discard_initial = 500,
+             initial_params = InitFromParams((; α = 0.05, β = 0.05)))
+```
+
+- Give `nadapts` to `sample` as well as to `NUTS`. Inside `Gibbs`, Turing does
+  not adapt the step size without it, and the chain can stay where it started.
+- Put the trajectory last in `Gibbs`, and start the parameters somewhere
+  plausible. From a poor start the chain can settle in a minor mode.
+- Pass `data` to the model as an argument. Parallel chains each need their own
+  copy, and Turing only copies arguments.
+
 ## Status
 
 Under active development. The two-state susceptible/infected model is complete.

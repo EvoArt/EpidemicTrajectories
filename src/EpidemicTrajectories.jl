@@ -59,6 +59,7 @@ include("iffbs_mh.jl")
 include("residuals.jl")
 include("attribution.jl")
 include("diagnostics.jl")
+include("turing.jl")
 
 # Model specification
 export TransitionSpec, @transitions, @survival
@@ -129,5 +130,8 @@ export BatchedArchive, archive_push!, archive_close!, archived_draws
 export uniformity_test, pvalue_distribution, pi_05
 export residual_plot, residual_plot!, residual_qq, residual_qq!
 export pvalue_plot, pvalue_plot!, residual_panel
+
+# Fitting in Turing. `using Turing` enables `trajectory_gibbs`. See turing.jl.
+export TrajectoryBlock, trajectory_gibbs
 
 end # module EpidemicTrajectories

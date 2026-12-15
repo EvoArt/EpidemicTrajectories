@@ -21,4 +21,6 @@ using Serialization: Serialization
     include("latent_hmm.jl")
     include("spatial.jl")
 
+    # Fitting in Turing.
+    include("turing.jl")
 end

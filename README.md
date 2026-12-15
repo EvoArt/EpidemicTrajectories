@@ -110,6 +110,11 @@ chn = sample(cattle(data), spl, 2000; nadapts = 500, discard_initial = 500,
   plausible. From a poor start the chain can settle in a minor mode.
 - Pass `data` to the model as an argument. Parallel chains each need their own
   copy, and Turing only copies arguments.
+- For a large population, use
+  [PracticalBayes.jl](https://github.com/EvoArt/PracticalBayes.jl) instead.
+  Turing keeps the trajectory in every saved draw, about 3 MB each for 2400
+  individuals over 160 timepoints. PracticalBayes can leave it out of the chain
+  or write it to disk.
 
 ## Status
 

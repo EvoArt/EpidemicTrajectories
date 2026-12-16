@@ -162,6 +162,16 @@ function my_loglik(model, data, X)
 end
 ```
 
+Two things to check before writing one:
+
+  * **Helpers.** Your rate, survival and observation functions are inlined here,
+    but functions THEY call are not. Mark those `@inline` too.
+
+  * **The type of `model`.** If the code that builds it returns `Any`
+    (`@code_warntype` shows it), every gradient starts with a runtime dispatch,
+    and a multi-threaded one can stay many times slower for a whole session. The
+    usual cause is reassigning a variable that a comprehension also uses.
+
 Levers a bespoke version can pull that the generic one cannot:
 
   * **Analytic survival / rates.** `transition_prob` calls your rate functions

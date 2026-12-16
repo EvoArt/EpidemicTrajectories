@@ -145,7 +145,7 @@ matrix, because it genuinely needs every entry.
 A self-transition takes whatever probability mass the declared transitions out of
 that state leave behind.
 """
-function transition_prob(trans_mat::TransitionSpec, model, data::EpidemicData, X, i, t, from::Int, to::Int)
+@inline function transition_prob(trans_mat::TransitionSpec, model, data::EpidemicData, X, i, t, from::Int, to::Int)
     T = _param_eltype(model)
     p_to = zero(T)          # mass on the requested move
     rowsum = zero(T)        # total mass leaving `from` via declared transitions
@@ -159,8 +159,8 @@ end
 struct _NoShared end
 @inline _step_shared(::Nothing, model, data, i, t) = _NoShared()
 @inline _step_shared(f, model, data, i, t) = f(model, data, i, t)
-@inline _rate(rate, ::_NoShared, model, data, i, t) = rate(model, data, i, t)
-@inline _rate(rate, sh, model, data, i, t) = rate(model, data, i, t, sh)
+@inline _rate(rate, ::_NoShared, model, data, i, t) = @inline rate(model, data, i, t)
+@inline _rate(rate, sh, model, data, i, t) = @inline rate(model, data, i, t, sh)
 
 # Evaluate one rate, temporarily re-adding the focal individual in source state
 # `a` (with destination `b`) so rate functions that read aggregates see the right

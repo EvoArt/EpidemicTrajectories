@@ -121,8 +121,9 @@ const _RATE_SAFE_CALLS = Set{Symbol}([
 _sugar_rate(x, args = _RATE_ARGS) = x
 function _sugar_rate(x::Symbol, args = _RATE_ARGS)
     (x in args || x in _RATE_SAFE_CALLS) && return x
-    # A bare name in rate position: call it with the rate signature.
-    return :($x($(args...)))
+    # A bare name in rate position: call it with the rate signature. Inlined, as
+    # it runs at every step of every individual (see `_build_loglik`).
+    return :(@inline($x($(args...))))
 end
 function _sugar_rate(ex::Expr, args = _RATE_ARGS)
     # `model.m`, `data.aggregates[...]` etc: leave the field/index path alone.

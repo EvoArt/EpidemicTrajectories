@@ -268,12 +268,17 @@ function _build_loglik(slp::F, et, surv) where {F}
                 # this individual actually made. `transition_prob` computes just
                 # that, rather than building the whole matrix per (i, t) — which
                 # dominated the gradient (~380k matrix allocations per call).
-                ll += slp(model, data, X, i, t)
+                #
+                # `@inline` here and on the user's functions below: they run once
+                # per (i, t), and a real call copies the parameter and data structs
+                # (hundreds of bytes each) every time. On the badger model that
+                # was over half of a gradient, with every AD backend.
+                ll += @inline slp(model, data, X, i, t)
                 # Pre-entry: divide the survival factor back out (subtract its log),
                 # leaving just the disease-move part. `transition_prob` returned
                 # `survival * move`, so `log(move) = log(p) - log(survival)`.
                 if surv !== nothing && t < entry_i
-                    s = surv(model, data, i, t)
+                    s = @inline surv(model, data, i, t)
                     ll -= log(s + 1e-12)
                 end
             end
@@ -399,7 +404,7 @@ function epidemic_obs_loglik(data::EpidemicData;
                 # otherwise fall back to the vector-returning process and index it.
                 @inbounds s = X[t, i]
                 p = obsw === nothing ? obs(model, data, X, i, t)[s] :
-                                       obsw(model, data, X, i, t, s)
+                                       @inline(obsw(model, data, X, i, t, s))
                 ll += log(p + 1e-12)
             end
         end
@@ -548,9 +553,9 @@ function _build_conditional(slp::F, obs::O, obsw::W, nlp::NL,
         # outgoing step. Matches `_build_loglik` exactly.
         entry_i = et === nothing ? first_t : et[i]
         for t in first_t:(last_t - 1)
-            ll += slp(model, data, X, i, t)
+            ll += @inline slp(model, data, X, i, t)
             if surv !== nothing && t < entry_i
-                ll -= log(surv(model, data, i, t) + 1e-12)
+                ll -= log(@inline(surv(model, data, i, t)) + 1e-12)
             end
         end
 
@@ -560,7 +565,7 @@ function _build_conditional(slp::F, obs::O, obsw::W, nlp::NL,
         for t in first_t:last_t
             @inbounds st = X[t, i]
             p = obsw === nothing ? obs(model, data, X, i, t)[st] :
-                                   obsw(model, data, X, i, t, st)
+                                   @inline(obsw(model, data, X, i, t, st))
             ll += log(p + 1e-12)
         end
 

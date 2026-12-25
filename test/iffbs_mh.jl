@@ -905,6 +905,71 @@ _weibull_hazard(s, shape, scale) =
 end
 
 # ============================================================================
+# 7b. Neighbours are only scored where the two paths differ
+# ============================================================================
+
+# Each decision scored twice from the same state with the same proposal: by the target
+# as built, and wrapped in a plain function, which is scored whole. The whole one is a
+# forced reject, so it leaves no trace.
+function _mh_ratio_pairs(data, target, pars, X0; n_sweeps, seed)
+    whole(m, d, X, i) = target(m, d, X, i)
+    X = _sync!(pars, data, copy(X0))
+    rng = StableRNG(seed)
+    prop = iffbs_proposal(data)
+    pairs = Tuple{Float64,Float64}[]
+    for _ in 1:n_sweeps, i in 1:data.n_individuals
+        b = iffbs_mh_individual!(pars, data, X, i, copy(rng), prop, whole, nothing; force=:reject)
+        a = iffbs_mh_individual!(pars, data, X, i, rng, prop, target, nothing)
+        isnan(a) == isnan(b) || error("the two scorings saw different proposals")
+        isnan(a) || push!(pairs, (a, b))
+    end
+    aggs = _agg_copy(data)
+    _sync!(pars, data, X)
+    pairs, aggs == data.aggregates
+end
+
+@testset "iffbs_mh!: skipping unchanged steps leaves every ratio alone" begin
+    step(model, d, X, i, t) = 0.7 * default_step_logprob(model, d, X, i, t)
+    windows = [(1, 12), (2, 9), (1, 6), (4, 12), (3, 8), (1, 12)]
+    for kw in ((;), (; coupled_transitions=[(:S, :I)]), (; sampling_period=windows))
+        s = _mh_setup(; n_t=12, results=_random_results(StableRNG(3), 12, 6), kw...)
+        target = epidemic_conditional_loglik(s.data; step_logprob=step)
+        X0 = epidemic_simulator(s.data)(StableRNG(8), _MH_PARS)
+        pairs, consistent = _mh_ratio_pairs(s.data, target, _MH_PARS, X0; n_sweeps=60, seed=1)
+        @test maximum(abs(a - b) for (a, b) in pairs) < 1e-9
+        @test maximum(abs(a) for (a, _) in pairs) > 1e-3
+        @test consistent
+        @test target.local_ok[]
+    end
+end
+
+@testset "iffbs_mh!: a lagged effect switches skipping off" begin
+    n_t, n_ind = 10, 5
+    aggs = @aggregate [:S, :I] begin
+        @array n_infected Int (1, n_t)
+        n_infected[1, t] += (state == :I)
+    end
+    # infection reads the group one step back, which `affected_individuals` cannot say
+    lagged(model, data, i, t) =
+        -expm1(-(model.α + 0.5 * data.aggregates[:n_infected][1, max(t - 1, 1)]))
+    recovery(model, data, i, t) = 1 / model.m
+    spec = @transitions [:S, :I] begin
+        S -> I = lagged
+        I -> S = recovery
+    end
+    data = epidemic_data(; n_individuals=n_ind, n_timepoints=n_t, group=ones(Int, n_ind),
+                         trans_mat=spec, aggregates=aggs,
+                         starting_state=(model, d, X, i, t) -> [1 - model.ν, model.ν])
+    target = epidemic_conditional_loglik(data)
+    X0 = epidemic_simulator(data)(StableRNG(8), _MH_PARS)
+    pairs, consistent = @test_logs (:warn, r"rescored") _mh_ratio_pairs(
+        data, target, _MH_PARS, X0; n_sweeps=40, seed=1)
+    @test !target.local_ok[]
+    @test maximum(abs(a - b) for (a, b) in pairs) < 1e-9
+    @test consistent
+end
+
+# ============================================================================
 # 8. Acceptance statistics
 # ============================================================================
 

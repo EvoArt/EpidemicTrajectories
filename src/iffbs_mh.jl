@@ -109,6 +109,80 @@ end
 @inline _record_identical!(stats::MHStats, i::Int) = (stats.identical[i] += 1; nothing)
 @inline _record_identical!(::Nothing, i) = nothing
 
+# The neighbours' terms are only wanted as a difference between the two paths, and
+# `affected_individuals[t, i]` is who `i`'s state AT t affects, so where the paths
+# agree they cancel. A target with lagged effects breaks that: the first
+# `n_individuals` decisions, then 1 in 64, score the steps to be skipped too, and a
+# change there switches skipping off.
+function _changed_steps(path_cur, path_can, first_t)
+    t -> @inbounds path_cur[t - first_t + 1] != path_can[t - first_t + 1]
+end
+_neighbor_terms(c::ConditionalLoglik, model, data, X, i, first_t, last_t, at) =
+    Float64(_neighbor_conditional(c.nlp, c.mask, c.min_logprob, c.window_restrict,
+                                  model, data, X, i, first_t, last_t, at))
+
+function _check_due!(c::ConditionalLoglik, data)
+    n = (c.n_scored[] += 1)
+    c.local_ok[] && (n <= data.n_individuals || n % 64 == 0)
+end
+
+function _not_local!(c::ConditionalLoglik)
+    c.local_ok[] = false
+    @warn "iffbs_mh!: an individual's state at one time changed its neighbours' terms " *
+          "at another, so every neighbour term is now rescored (slower, still correct)."
+    nothing
+end
+
+# The individual's own part when it can be split, else the whole target.
+_own_part(c::ConditionalLoglik, model, data, X, i) = Float64(_own_conditional(c, model, data, X, i))
+_own_part(target, model, data, X, i) = Float64(target(model, data, X, i))
+
+# log pi_can - log pi_cur over the neighbours, moving X and the aggregates from
+# "current path, i reversed out" to "candidate path, i applied".
+_move!(target, model, data, X, i, path_cur, path_can, first_t, last_t) =
+    (_write_apply!(model, data, X, i, path_can, first_t, last_t); 0.0)
+function _move!(c::ConditionalLoglik, model, data, X, i, path_cur, path_can, first_t, last_t)
+    if data.affected_individuals === nothing
+        _write_apply!(model, data, X, i, path_can, first_t, last_t)
+        return 0.0
+    end
+    changed = _changed_steps(path_cur, path_can, first_t)
+    check = _check_due!(c, data)
+    ds = data.derived_summaries
+    rest_cur = 0.0
+    # Whole passes, not just the changed steps: a summary at t may read X[t+1, i].
+    @inbounds for t in first_t:last_t
+        apply_summaries!(ds, model, data, X, X[t, i], i, t, false)
+    end
+    cur = c.local_ok[] ? _neighbor_terms(c, model, data, X, i, first_t, last_t, changed) :
+                         _neighbor_terms(c, model, data, X, i, first_t, last_t, _always)
+    check && (rest_cur = _neighbor_terms(c, model, data, X, i, first_t, last_t, t -> !changed(t)))
+    @inbounds for t in first_t:last_t
+        apply_summaries!(ds, model, data, X, X[t, i], i, t, true)
+    end
+    _write_apply!(model, data, X, i, path_can, first_t, last_t)
+    can = c.local_ok[] ? _neighbor_terms(c, model, data, X, i, first_t, last_t, changed) :
+                         _neighbor_terms(c, model, data, X, i, first_t, last_t, _always)
+    if check
+        rest_can = _neighbor_terms(c, model, data, X, i, first_t, last_t, t -> !changed(t))
+        if !isapprox(rest_can, rest_cur; rtol=1e-9, atol=1e-9)
+            _not_local!(c)
+            return (can + rest_can) - (cur + rest_cur)
+        end
+    end
+    can - cur
+end
+
+function _write_apply!(model, data, X, i, path, first_t, last_t)
+    @inbounds for t in first_t:last_t
+        X[t, i] = path[t - first_t + 1]
+    end
+    @inbounds for t in first_t:last_t
+        apply_summaries!(data.derived_summaries, model, data, X, X[t, i], i, t, false)
+    end
+    nothing
+end
+
 """
     iffbs_mh_individual!(model, data, X, i, rng, proposal, target, stats;
                          force=:none, on_nonfinite=:reject) -> log alpha
@@ -125,18 +199,20 @@ current path (no decision was made).
 The aggregates are the expensive shared state, so the step is arranged to touch
 them as little as plain [`iffbs_individual!`](@ref) does:
 
-    1. log pi_cur     -- FREE: on entry the aggregates already agree with X,
+    1. log pi_cur (i's own terms) -- FREE: on entry the aggregates already agree with X,
                          which still holds the current path
     2. save x_cur; reverse i out of the aggregates      (1 reverse)
     3. forward filter under `proposal`, at the leave-one-out aggregate state
     4. score log q_cur (no RNG); draw x_can + log q_can into scratch, not into X
     5. identical? re-apply and return                   (1 apply)
-    6. write x_can into X; APPLY                        (1 apply); log pi_can
+    6. re-apply x_cur, score the neighbours where the paths differ, reverse;
+       write x_can into X; APPLY; score the same neighbours and log pi_can
+                                                        (2 apply, 1 reverse)
     7. accept -> done. reject -> reverse, restore x_cur, apply  (+1 rev +1 app)
 
-So an ACCEPT costs exactly the same summary passes as a plain iFFBS sweep, and
-only a reject pays an extra round trip. Step 1 being free is the whole reason
-`log pi_cur` is computed before anything is disturbed rather than after.
+The neighbours' terms are most of the target's cost and cancel wherever the two
+paths agree, which is worth the extra round trip in step 6. A `target` that is not an
+[`epidemic_conditional_loglik`](@ref) is scored whole, with no extra round trip.
 
 ## Why no `rand()` when `log alpha >= 0`
 
@@ -180,7 +256,7 @@ function iffbs_mh_individual!(model, data::EpidemicData, X, i::Int, rng,
     # Aggregates agree with X, `data._focal[] == -1`: exactly the state
     # `epidemic_loglik` assumes. Doing this first is what keeps the accept path
     # at the same summary cost as `iffbs_individual!`.
-    logpi_cur = Float64(target(model, data, X, i))
+    logpi_cur = _own_part(target, model, data, X, i)
 
     # `_filter_scratch` sizes itself to the longest window in the whole dataset on
     # its first call, so this returns the same object `forward_filter` will get and
@@ -223,13 +299,8 @@ function iffbs_mh_individual!(model, data::EpidemicData, X, i::Int, rng,
     end
 
     # --- 6. move to the candidate and score it -------------------------------
-    @inbounds for j in 1:n_t
-        X[first_t + j - 1, i] = path_can[j]
-    end
-    @inbounds for t in first_t:last_t
-        apply_summaries!(ds, model, data, X, X[t, i], i, t, false)
-    end
-    logpi_can = Float64(target(model, data, X, i))
+    neighbors = _move!(target, model, data, X, i, path_cur, path_can, first_t, last_t)
+    logpi_can = _own_part(target, model, data, X, i) + neighbors
 
     logratio = (logpi_can - logpi_cur) - (logq_can - logq_cur)
 

@@ -542,57 +542,79 @@ end
 # Every callable is a separate type parameter. Stored behind an abstract field
 # they would each cost a runtime dispatch, here on every (i, t) and every
 # neighbour visit.
-function _build_conditional(slp::F, obs::O, obsw::W, nlp::NL,
-                            et, surv, mask, window_restrict::Bool,
-                            min_logprob::Float64) where {F,O,W,NL}
-    function conditional(model, data::EpidemicData, X, i::Int)
-        ll = zero(_param_eltype(model))
-        first_t, last_t_raw = data.sampling_period[i]
-        T = data.n_timepoints
-        last_t = min(last_t_raw, T)
-        first_t <= last_t || return ll
+struct ConditionalLoglik{F,O,W,NL,ET,S,M} <: Function
+    slp::F
+    obs::O
+    obsw::W
+    nlp::NL
+    et::ET
+    surv::S
+    mask::M
+    window_restrict::Bool
+    min_logprob::Float64
+    local_ok::Base.RefValue{Bool}   # see `_move!`
+    n_scored::Base.RefValue{Int}
+end
 
-        # (1) starting state, at the individual's own window start — identical to
-        # `epidemic_loglik`, including the 1e-12 guard, because any difference
-        # would show up as a spurious acceptance ratio.
-        p0 = data.starting_state(model, data, X, i, first_t)
-        @inbounds ll += log(p0[X[first_t, i]] + 1e-12)
+_build_conditional(slp, obs, obsw, nlp, et, surv, mask, window_restrict::Bool, min_logprob::Float64) =
+    ConditionalLoglik(slp, obs, obsw, nlp, et, surv, mask, window_restrict, min_logprob,
+                      Ref(true), Ref(0))
 
-        # (2) own steps. OFF-BY-ONE: `first_t : (last_t - 1)`, one step per
-        # (t -> t+1) wholly inside the window; the window's last timepoint has no
-        # outgoing step. Matches `_build_loglik` exactly.
-        entry_i = et === nothing ? first_t : et[i]
-        for t in first_t:(last_t - 1)
-            ll += @inline slp(model, data, X, i, t)
-            if surv !== nothing && t < entry_i
-                ll -= log(@inline(surv(model, data, i, t)) + 1e-12)
-            end
+# (1)-(3): everything but the neighbours.
+function _own_conditional(c::ConditionalLoglik, model, data::EpidemicData, X, i::Int)
+    (; slp, obs, obsw, et, surv) = c
+    ll = zero(_param_eltype(model))
+    first_t, last_t_raw = data.sampling_period[i]
+    T = data.n_timepoints
+    last_t = min(last_t_raw, T)
+    first_t <= last_t || return ll
+
+    # (1) starting state, at the individual's own window start — identical to
+    # `epidemic_loglik`, including the 1e-12 guard, because any difference
+    # would show up as a spurious acceptance ratio.
+    p0 = data.starting_state(model, data, X, i, first_t)
+    @inbounds ll += log(p0[X[first_t, i]] + 1e-12)
+
+    # (2) own steps. OFF-BY-ONE: `first_t : (last_t - 1)`, one step per
+    # (t -> t+1) wholly inside the window; the window's last timepoint has no
+    # outgoing step. Matches `_build_loglik` exactly.
+    entry_i = et === nothing ? first_t : et[i]
+    for t in first_t:(last_t - 1)
+        ll += @inline slp(model, data, X, i, t)
+        if surv !== nothing && t < entry_i
+            ll -= log(@inline(surv(model, data, i, t)) + 1e-12)
         end
-
-        # (3) own observations. OFF-BY-ONE: `first_t : last_t` inclusive: an
-        # observation attaches to a timepoint, not to a step. Matches
-        # `epidemic_obs_loglik`.
-        for t in first_t:last_t
-            @inbounds st = X[t, i]
-            p = obsw === nothing ? obs(model, data, X, i, t)[st] :
-                                   @inline(obsw(model, data, X, i, t, st))
-            ll += log(p + 1e-12)
-        end
-
-        # (4) the neighbours i influences.
-        ll += _neighbor_conditional(nlp, mask, min_logprob, window_restrict,
-                                    model, data, X, i, first_t, last_t)
-        ll
     end
 
-    conditional
+    # (3) own observations. OFF-BY-ONE: `first_t : last_t` inclusive: an
+    # observation attaches to a timepoint, not to a step. Matches
+    # `epidemic_obs_loglik`.
+    for t in first_t:last_t
+        @inbounds st = X[t, i]
+        p = obsw === nothing ? obs(model, data, X, i, t)[st] :
+                               @inline(obsw(model, data, X, i, t, st))
+        ll += log(p + 1e-12)
+    end
+    ll
 end
+
+function (c::ConditionalLoglik)(model, data::EpidemicData, X, i::Int)
+    ll = _own_conditional(c, model, data, X, i)
+    first_t, last_t_raw = data.sampling_period[i]
+    last_t = min(last_t_raw, data.n_timepoints)
+    first_t <= last_t || return ll
+    # (4) the neighbours i influences.
+    ll + _neighbor_conditional(c.nlp, c.mask, c.min_logprob, c.window_restrict,
+                               model, data, X, i, first_t, last_t, _always)
+end
+
+_always(t) = true
 
 # Split out so the `mask === nothing` and `window_restrict` branches hoist cleanly
 # and `nlp` specialises.
 function _neighbor_conditional(nlp::NL, mask, min_logprob::Float64, window_restrict::Bool,
                                model, data::EpidemicData, X, i::Int,
-                               first_t::Int, last_t::Int) where {NL}
+                               first_t::Int, last_t::Int, at::A) where {NL,A}
     acc = zero(_param_eltype(model))
     aff = data.affected_individuals
     aff === nothing && return acc
@@ -604,6 +626,7 @@ function _neighbor_conditional(nlp::NL, mask, min_logprob::Float64, window_restr
     # t == n_timepoints.
     t_hi = min(last_t, T - 1)
     @inbounds for t in first_t:t_hi
+        at(t) || continue
         for j in aff[t, i]
             j == i && continue
             if window_restrict

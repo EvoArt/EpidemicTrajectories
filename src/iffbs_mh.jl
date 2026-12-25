@@ -418,12 +418,18 @@ latent! = epidemic_latent_sampler(data; mh=true, proposal=uncorrected_proposal(d
 acceptance_rate(latent!.stats)
 ```
 """
-struct IFFBSMHSampler{D<:EpidemicData,P,T}
+struct IFFBSMHSampler{D<:EpidemicData,P,T,L}
     data::D
     proposal::P
     target::T
     stats::MHStats
+    distinct::L
 end
+IFFBSMHSampler(data, proposal, target, stats) =
+    IFFBSMHSampler(data, proposal, target, stats, nothing)
 
-(s::IFFBSMHSampler)(rng, model, X) =
+function (s::IFFBSMHSampler)(rng, model, X)
     iffbs_mh!(model, s.data, X, rng; proposal=s.proposal, target=s.target, stats=s.stats)
+    s.distinct === nothing || refresh!(s.distinct, model, X)
+    X
+end

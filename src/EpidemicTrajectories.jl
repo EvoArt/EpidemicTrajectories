@@ -56,6 +56,7 @@ include("spatial.jl")
 # returns. Function bodies resolve at call time, so the mutual reference is fine
 # either way round; this order just reads better.
 include("iffbs_mh.jl")
+include("distinct.jl")
 include("residuals.jl")
 include("attribution.jl")
 include("diagnostics.jl")
@@ -93,6 +94,9 @@ export MHStats, IFFBSMHSampler, acceptance_rate, identical_rate, reset_stats!
 
 # What a model spec generates
 export epidemic_simulator, epidemic_loglik, epidemic_obs_loglik, epidemic_latent_sampler
+
+# The same likelihood with equal terms scored once (distinct.jl).
+export epidemic_distinct_loglik, DistinctLoglik, refresh!
 
 # Exact marginalisation when individuals are independent given the parameters:
 # the collapsed likelihood, its per-individual terms and filter, posterior path

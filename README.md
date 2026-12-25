@@ -116,6 +116,23 @@ chn = sample(cattle(data), spl, 2000; nadapts = 500, discard_initial = 500,
   individuals over 160 timepoints. PracticalBayes can leave it out of the chain
   or write it to disk.
 
+## A faster likelihood for shared covariates
+
+When individuals share covariates (group, sex, age in whole steps), most terms of
+the likelihood are repeats of each other. `epidemic_distinct_loglik` scores each
+one once, times how often it occurs. It replaces both likelihood terms, and the
+latent sampler finds the repeats again after each sweep:
+
+```julia
+ll = epidemic_distinct_loglik(data)
+latent! = epidemic_latent_sampler(data; distinct = ll)
+# in the model: @addlogprob! ll(pars, data, X)
+```
+
+Anything else that changes `data` in place must run before the `X` update. Do not
+use it if a parameter matters only in part of its range, such as a changepoint:
+see its docstring.
+
 ## Status
 
 Under active development. The two-state susceptible/infected model is complete.

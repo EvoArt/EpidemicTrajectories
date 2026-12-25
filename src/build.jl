@@ -621,7 +621,7 @@ end
 
 """
     epidemic_latent_sampler(data; mh=false, proposal=nothing, target=nothing,
-                            stats=nothing) -> latent!
+                            stats=nothing, distinct=nothing) -> latent!
 
 Build the latent-state sampler: `latent!(rng, model, X) -> X`, one sweep
 resampling the whole trajectory in place given the parameters.
@@ -652,6 +652,11 @@ a given model rather than leaving it to inspection.
 - `stats`, an [`MHStats`](@ref); one is created if you do not supply it, and is
   reachable as `latent!.stats` either way.
 
+## `distinct`
+
+An [`epidemic_distinct_loglik`](@ref), whose terms are searched again after every
+sweep.
+
 ## Why `mh=false` with a `proposal` is an error
 
 Because that combination is precisely the paper's "uncorrected-iFFBS", which
@@ -660,7 +665,8 @@ documents. Reaching it by forgetting a keyword would be silent. Ask for the
 correction explicitly, or do not pass a proposal.
 """
 function epidemic_latent_sampler(data::EpidemicData; mh::Bool=false,
-                                 proposal=nothing, target=nothing, stats=nothing)
+                                 proposal=nothing, target=nothing, stats=nothing,
+                                 distinct=nothing)
     if !mh
         proposal === nothing || error(
             "epidemic_latent_sampler: a `proposal` was given with `mh=false`. An " *
@@ -673,12 +679,17 @@ function epidemic_latent_sampler(data::EpidemicData; mh::Bool=false,
         stats === nothing || error(
             "epidemic_latent_sampler: `stats` were given with `mh=false`; the " *
             "plain iFFBS sweep accepts everything, so there is nothing to record.")
-        return (rng, model, X) -> iffbs!(model, data, X, rng)
+        distinct === nothing && return (rng, model, X) -> iffbs!(model, data, X, rng)
+        return function (rng, model, X)
+            iffbs!(model, data, X, rng)
+            refresh!(distinct, model, X)
+            X
+        end
     end
 
     _check_mh_supported(data)
     prop = proposal === nothing ? iffbs_proposal(data) : proposal
     tgt = target === nothing ? epidemic_conditional_loglik(data) : target
     st = stats === nothing ? MHStats(data.n_individuals) : stats
-    IFFBSMHSampler(data, prop, tgt, st)
+    IFFBSMHSampler(data, prop, tgt, st, distinct)
 end

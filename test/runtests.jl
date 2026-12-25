@@ -12,6 +12,7 @@ using Serialization: Serialization
     include("aggregates.jl")
     include("iffbs.jl")
     include("iffbs_mh.jl")
+    include("distinct.jl")
     include("residuals.jl")
 
     # Exact marginalisation for independent individuals.

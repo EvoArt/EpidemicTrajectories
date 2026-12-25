@@ -13,6 +13,7 @@ using Serialization: Serialization
     include("iffbs.jl")
     include("iffbs_mh.jl")
     include("distinct.jl")
+    include("distinct_coupling.jl")
     include("residuals.jl")
 
     # Exact marginalisation for independent individuals.

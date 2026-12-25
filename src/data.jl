@@ -333,6 +333,16 @@ epidemic_data(;
 The two specs must agree mathematically; the package cannot check that for you
 (and does not try), it only takes the two you hand it.
 
+**`distinct_neighbors=true`** (experimental). The default coupling term, scoring
+neighbours that respond alike once, skipping moves that do not depend on anyone and
+scoring focal states that look the same from outside once. What is alike is found at
+the first sweep, by scoring neighbours at random parameters and random aggregates, so
+`coupled_transitions` is not needed for it. The result is compared with the full term
+at the start and then in 1 cell in 64; a difference warns and goes back to the full
+term. Do not use it if a covariate the rates read changes in `data` during the run, or
+if a parameter matters only in part of its range (`min(age, c)`): a wrong match there
+may go unseen for a while, and only `mh=true` corrects for it.
+
 **A custom `rest_contribution`** (power users; skip unless the coupling term is
 your bottleneck: check with a profiler first). [`make_rest_contribution`](@ref)'s
 default is brute force: for each of `i`'s `n_states` candidate states, apply it,
@@ -398,6 +408,7 @@ function epidemic_data(; n_individuals, n_timepoints, trans_mat,
                          affected_individuals=nothing,
                          coupled_transitions=nothing,
                          rest_contribution=nothing,
+                         distinct_neighbors::Bool=false,
                          focal_self_contribution::Bool=true,
                          state_space=trans_mat.states, derived_summaries=nothing,
                          extras...)
@@ -485,10 +496,16 @@ function epidemic_data(; n_individuals, n_timepoints, trans_mat,
     # implementation's does) can supply their own `rest_contribution` of the same
     # signature and skip the O(n_states × |affected|) recompute entirely. See this
     # function's docstring for the contract and a worked sketch.
-    rest_contribution = rest_contribution !== nothing ? rest_contribution :
-        make_rest_contribution(affected_ids=affected_ids,
-                                neighbor_logprob=filter_neighbor_logprob,
-                                coupled_mask=coupled_mask)
+    if rest_contribution === nothing
+        rest_contribution = make_rest_contribution(affected_ids=affected_ids,
+                                                   neighbor_logprob=filter_neighbor_logprob,
+                                                   coupled_mask=coupled_mask)
+        distinct_neighbors && (rest_contribution =
+            DistinctCoupling(rest_contribution, filter_neighbor_logprob, coupled_mask))
+    elseif distinct_neighbors
+        throw(ArgumentError("`distinct_neighbors` speeds up the default coupling term, " *
+                            "so it cannot be used with your own `rest_contribution`"))
+    end
 
     # Resolve the observation model. A user may give the per-state weight vector
     # (`observation_process`), the scalar single-state weight (`observation_weight`),

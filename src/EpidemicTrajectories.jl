@@ -57,6 +57,7 @@ include("spatial.jl")
 # either way round; this order just reads better.
 include("iffbs_mh.jl")
 include("distinct.jl")
+include("distinct_coupling.jl")
 include("residuals.jl")
 include("attribution.jl")
 include("diagnostics.jl")

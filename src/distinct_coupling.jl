@@ -1,11 +1,9 @@
 # The coupling term with equal neighbours scored once.
 #
-# `make_rest_contribution` scores every neighbour under every state the focal might
-# be in. Most of that is repeated: neighbours with the same covariates give the same
-# number, some of their moves do not depend on anyone, and some of the focal's states
-# look the same from outside (S and E, usually). All three are properties of the
-# user's functions and data, not of X or the parameters, so they are found once, by
-# scoring neighbours at random parameters and random aggregates and comparing bits.
+# Neighbours with the same covariates give the same score, some moves depend on nobody
+# else, and some focal states look the same from outside (usually S and E). None of this
+# depends on X or the parameters, so it is found once, by scoring neighbours at random
+# parameters and aggregates.
 
 const _N_PROBES = 6            # random (parameters, aggregates) pairs per neighbour
 const _N_FIRST_CHECKS = 2000   # cells compared with the full sum at the start, then 1 in 64
@@ -112,8 +110,6 @@ function _give_up!(c::DistinctCoupling, why)
     nothing
 end
 
-# ---- the search ----
-
 function _build!(c::DistinctCoupling, model, data::EpidemicData, X)
     c.built = true
     focal = data._focal[]
@@ -133,12 +129,21 @@ function _build!(c::DistinctCoupling, model, data::EpidemicData, X)
     nothing
 end
 
-# Any value an aggregate holds now may be read from any of its cells.
-_scramble!(rng, a::AbstractArray{<:Integer}, src) =
-    (lo = minimum(src); hi = max(maximum(src), lo + 1); map!(_ -> rand(rng, lo:hi), a, a))
-_scramble!(rng, a::AbstractArray{<:AbstractFloat}, src) =
-    (lo = minimum(src); hi = maximum(src); hi = hi > lo ? hi : lo + 1;
-     map!(_ -> lo + (hi - lo) * rand(rng), a, a))
+# Every cell gets a new value, or a move that reads it can look as if it does not. The
+# range is widened because all the counts are 0 when nobody starts infected.
+function _scramble!(rng, a::AbstractArray{<:Integer}, src)
+    lo, hi = extrema(src)
+    hi = max(hi, lo + 10)
+    map!(a, a) do v
+        w = rand(rng, lo:(hi - 1))
+        lo <= v <= hi && w >= v ? w + 1 : w
+    end
+end
+function _scramble!(rng, a::AbstractArray{<:AbstractFloat}, src)
+    lo, hi = extrema(src)
+    hi = hi > lo ? hi : lo + 1
+    map!(_ -> lo + (hi - lo) * rand(rng), a, a)
+end
 function _scramble!(c::DistinctCoupling, data, kept)
     foreach((a, b) -> isempty(a) || _scramble!(c.rng, a, b), values(data.aggregates), values(kept))
 end
@@ -158,8 +163,7 @@ function _find_classes!(c::DistinctCoupling, model, data, X)
     moved = falses(length(pairs), T, M)
     kept = deepcopy(data.aggregates)
     for probe in 1:_N_PROBES
-        # The parameters are held for two probes, so a score that moves between them
-        # moved because of the aggregates.
+        # same parameters for two probes, so only the aggregates differ between them
         isodd(probe) && (model = _probe_model(c, model))
         _scramble!(c, data, kept)
         _score_all!(sig, first_, moved, c.nlp, model, data, X, pairs, isodd(probe))
@@ -187,7 +191,7 @@ function _score_all!(sig, first_, moved, nlp::F, model, data, X, pairs, is_first
     end
 end
 
-# Two focal states are alike when no neighbour's score, for any move, tells them apart.
+# focal states are alike if no neighbour's score tells them apart
 function _find_alike!(c::DistinctCoupling, model, data, X)
     N = data.n_states
     pairs = [(a, b) for a in 1:N for b in 1:N if c.moves[a, b] > 0]
@@ -206,7 +210,6 @@ function _compare_states!(alike, nlp::F, class, model, data, X, pairs) where {F}
     N = data.n_states
     v = zeros(N)
     seen = Set{Int32}()
-    # Only states not yet told apart are worth scoring.
     open_ = [s for s in 1:N if count(@view alike[:, s]) > 1]
     for i in 1:data.n_individuals, t in _step_range(data, i)
         isempty(open_) && return

@@ -86,3 +86,20 @@ end
     end
     @test !c.enabled
 end
+
+@testset "distinct_neighbors: a start with nobody infected" begin
+    for seed in 1:20
+        data = _dc_setup(; distinct_neighbors=true)
+        c = data.rest_contribution
+        X = ones(Int, 8, 16)
+        reset_aggregates!(data); apply_derived_summaries!(_DC_PARS, data, X)
+        Random.seed!(c.rng, seed)
+        EpidemicTrajectories._build!(c, _DC_PARS, data, X)
+        s_e, e_i = c.moves[1, 2], c.moves[2, 3]
+        steps = [(t, j) for j in 1:16 for t in EpidemicTrajectories._step_range(data, j)]
+        @test all(c.class[s_e, t, j] > 0 for (t, j) in steps)
+        @test all(c.class[e_i, t, j] == 0 for (t, j) in steps)
+        @test c.alike == [1, 1, 3, 4]
+        @test all(iszero, data.aggregates.n_inf)
+    end
+end

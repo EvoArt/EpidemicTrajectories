@@ -1,10 +1,8 @@
 # The likelihood with equal terms scored once.
 #
-# With X fixed, most (i, t) terms of the likelihood are the same function of the
-# parameters as some other term: same group and day, or same age, sex and season.
-# Which ones is found once per latent sweep, outside every gradient call, by
-# scoring each term at two parameter values and comparing the bits. The gradient
-# then scores one of each, times how often it occurs.
+# For a fixed X, many (i, t) terms are the same function of the parameters (same
+# group and day, or same age, sex and season). They are found once per latent
+# sweep, by scoring every term at two parameter values and comparing the bits.
 
 struct DistinctCells
     i::Vector{Int}
@@ -13,8 +11,7 @@ struct DistinctCells
 end
 DistinctCells() = DistinctCells(Int[], Int[], Int[])
 
-# What the cells were found for: they are used only while X and the aggregates
-# still equal these copies.
+# only valid while X and the aggregates equal these copies
 struct DistinctState{A}
     X::Matrix{Int}
     aggregates::A
@@ -124,8 +121,6 @@ function Base.show(io::IO, ll::DistinctLoglik)
           length(ll) == 0 ? "not searched yet" : "$(length(ll)) distinct terms", ")")
 end
 
-# ---- the three kinds of term, as the full likelihood scores them ----
-
 @inline function _start_term(ll::DistinctLoglik, model, data, X, i, t)
     p0 = data.starting_state(model, data, X, i, t)
     log(p0[X[t, i]] + 1e-12)
@@ -146,8 +141,6 @@ end
         @inline(ll.observation_weight(model, data, X, i, t, s))
     log(p + 1e-12)
 end
-
-# ---- the density ----
 
 function (ll::DistinctLoglik)(model, data::EpidemicData, X)
     st = @atomic ll.state
@@ -171,7 +164,7 @@ function _add_cells(term::F, c::DistinctCells, acc, ll, model, data, X) where {F
     acc
 end
 
-# This runs in every density call, so no early exit: that lets it vectorise.
+# no early exit, so it vectorises
 function _same(a::Matrix{Int}, b::Matrix{Int})
     size(a) == size(b) || return false
     d = 0
@@ -181,8 +174,6 @@ function _same(a::Matrix{Int}, b::Matrix{Int})
     d == 0
 end
 _same(a, b) = a == b
-
-# ---- the search ----
 
 """
     refresh!(ll, model, X) -> ll
@@ -216,7 +207,7 @@ function refresh!(ll::DistinctLoglik, model, X)
     ll
 end
 
-# The same windows as `epidemic_loglik` and `epidemic_obs_loglik`.
+# same windows as `epidemic_loglik` and `epidemic_obs_loglik`
 _obs_times(data, i) = data.sampling_period[i][1]:min(data.sampling_period[i][2], data.n_timepoints)
 _step_times(data, i) = (r = _obs_times(data, i); first(r):(last(r) - 1))
 _start_times(data, i) = (r = _obs_times(data, i); first(r):min(first(r), last(r)))
@@ -236,10 +227,8 @@ function _find!(term::F, c::DistinctCells, ll, a, b, data, X, times::T) where {F
     c
 end
 
-# ---- moving the parameters ----
-
-# Zero is moved too: a parameter that starts at 0 would otherwise look unused.
-# Values in [0, 1] may be probabilities, so they only ever shrink.
+# Zeros move too, or a parameter that starts at 0 looks unused. Values in [0, 1]
+# only shrink, since they may be probabilities.
 function _perturb(rng, x::AbstractFloat, size)
     iszero(x) && return oftype(x, 0.05 * size * rand(rng))
     u = abs(x) <= 1 ? -rand(rng) : 2 * rand(rng) - 1

@@ -109,11 +109,9 @@ end
 @inline _record_identical!(stats::MHStats, i::Int) = (stats.identical[i] += 1; nothing)
 @inline _record_identical!(::Nothing, i) = nothing
 
-# The neighbours' terms are only wanted as a difference between the two paths, and
-# `affected_individuals[t, i]` is who `i`'s state AT t affects, so where the paths
-# agree they cancel. A target with lagged effects breaks that: the first
-# `n_individuals` decisions, then 1 in 64, score the steps to be skipped too, and a
-# change there switches skipping off.
+# The neighbours' terms cancel wherever the two paths agree, unless effects are lagged.
+# So the first `n_individuals` decisions, then 1 in 64, score the skipped steps as well,
+# and any change there turns skipping off.
 function _changed_steps(path_cur, path_can, first_t)
     t -> @inbounds path_cur[t - first_t + 1] != path_can[t - first_t + 1]
 end
@@ -133,12 +131,11 @@ function _not_local!(c::ConditionalLoglik)
     nothing
 end
 
-# The individual's own part when it can be split, else the whole target.
 _own_part(c::ConditionalLoglik, model, data, X, i) = Float64(_own_conditional(c, model, data, X, i))
 _own_part(target, model, data, X, i) = Float64(target(model, data, X, i))
 
-# log pi_can - log pi_cur over the neighbours, moving X and the aggregates from
-# "current path, i reversed out" to "candidate path, i applied".
+# log pi_can - log pi_cur for the neighbours. On entry i's current path is reversed out,
+# on exit the candidate is in X and applied.
 _move!(target, model, data, X, i, path_cur, path_can, first_t, last_t) =
     (_write_apply!(model, data, X, i, path_can, first_t, last_t); 0.0)
 function _move!(c::ConditionalLoglik, model, data, X, i, path_cur, path_can, first_t, last_t)
@@ -150,7 +147,7 @@ function _move!(c::ConditionalLoglik, model, data, X, i, path_cur, path_can, fir
     check = _check_due!(c, data)
     ds = data.derived_summaries
     rest_cur = 0.0
-    # Whole passes, not just the changed steps: a summary at t may read X[t+1, i].
+    # all steps, as a summary at t may read X[t+1, i]
     @inbounds for t in first_t:last_t
         apply_summaries!(ds, model, data, X, X[t, i], i, t, false)
     end

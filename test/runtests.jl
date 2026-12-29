@@ -2,7 +2,7 @@ using EpidemicTrajectories
 using Test
 using Random
 using StableRNGs: StableRNG
-using StateDiagramsSVG: visualize_model, svg
+using StateDiagramsSVG: visualize_model, svg, tikz
 using Statistics: mean, std, var
 using Serialization: Serialization
 

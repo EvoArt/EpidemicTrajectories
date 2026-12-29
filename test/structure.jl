@@ -167,7 +167,7 @@ end
                         labels=(_st_survival="death",), titles=Dict("observation" => "tests"))
     s = svg(d)
     @test occursin(">β I<", s) && !occursin("starting state", s) && !occursin("_st_simple =", s)
-    @test occursin(raw"{$\beta I$}", StateDiagramsSVG.tikz(d)) && occursin(">death<", s) && occursin(">tests<", s)
+    @test occursin(raw"{$\beta I$}", tikz(d)) && occursin(">death<", s) && occursin(">tests<", s)
     @test occursin(">ρ<", s) && occursin("weight = ρ", s)          # the other parts are as they were
     s = svg(visualize_model(data; pars, priors=false, formulas=(observation=["one", "two"],)))
     @test !occursin(">ρ<", s) && occursin("one", s) && occursin("two", s)

@@ -7,6 +7,8 @@ _st_survival(m, d, i, t) = exp(-m.μ)
 
 _st_shared(model, data, i, t) = (x = model.β * t; return (; x, die=1 - exp(-(model.μ + x))))
 
+_st_simple(m, d, i, t) = 1 - exp(-m.β)
+
 @testset "model structure" begin
     spec = @transitions [:S, :E, :I, :D] begin
         @survival _st_survival death=:D
@@ -148,6 +150,30 @@ end
     end
     s = svg(visualize_model(spec; names=(S="Susceptible",)))
     @test occursin("Susceptible", s) && occursin("_st_infection", s) && occursin("1 / model.m", s)
+    s = svg(visualize_model(spec; labels=(_st_infection=raw"infection | p ~ $p_{SI}$",)))
+    @test !occursin("_st_infection", s) && occursin(">infection<", s) && occursin(">p<", s)
+    @test occursin("get better", svg(visualize_model(spec; labels=Dict("I -> S" => "get better"))))
+    @test_throws "no transition called" visualize_model(spec; labels=(nope="x",))
+
+    data = epidemic_data(; n_individuals=2, n_timepoints=3, trans_mat=(@transitions [:S, :I, :D] begin
+            @survival _st_survival death=:D
+            S -> I = _st_simple
+        end), aggregates=(@aggregate [:S, :I, :D] begin
+            @array n_inf Int (1, 3)
+            n_inf[1, t] += (state == :I)
+        end), starting_state=(m, d, X, i, t) -> [1.0, 0.0, 0.0], observation_weight=(m, d, X, i, t, s) -> m.ρ)
+    pars = (; β=0.1, μ=0.1, ρ=0.5)
+    d = visualize_model(data; pars, formulas=(_st_simple=raw"β I ~ $\beta I$", starting_state=nothing),
+                        labels=(_st_survival="death",), titles=Dict("observation" => "tests"))
+    s = svg(d)
+    @test occursin(">β I<", s) && !occursin("starting state", s) && !occursin("_st_simple =", s)
+    @test occursin(raw"{$\beta I$}", StateDiagramsSVG.tikz(d)) && occursin(">death<", s) && occursin(">tests<", s)
+    @test occursin(">ρ<", s) && occursin("weight = ρ", s)          # the other parts are as they were
+    s = svg(visualize_model(data; pars, priors=false, formulas=(observation=["one", "two"],)))
+    @test !occursin(">ρ<", s) && occursin("one", s) && occursin("two", s)
+    @test_throws "no part called" visualize_model(data; pars, formulas=(nope="x",))
+    @test_throws "need `pars`" visualize_model(data; formulas=(observation="x",))
+
     byhand = TransitionSpec([:S, :I], [(:S, :I)], ((m, d, i, t) -> 0.1,))
     @test occursin("rate 1", svg(visualize_model(byhand)))
 end

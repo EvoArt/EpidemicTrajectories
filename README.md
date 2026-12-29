@@ -149,6 +149,16 @@ save_svg("model.svg", d)
 it, the drawing gives the formula of each rate and of the observation model, taken from
 the source of your functions, and the parameters they read.
 
+To write an equation yourself, name the part it replaces. Text after ` ~ ` is TeX, which
+`save_typeset` typesets:
+
+```julia
+d = visualize_model(data; pars, priors = false,
+    formulas = (infection = raw"α + β I ~ $\alpha + \beta I$", observation = nothing),
+    labels = (recovery = raw"recovery | 1/m ~ $1/m$",))
+save_typeset("model.pdf", d)
+```
+
 ## Status
 
 Under active development. The two-state susceptible/infected model is complete.

@@ -2,6 +2,7 @@ using EpidemicTrajectories
 using Test
 using Random
 using StableRNGs: StableRNG
+using StateDiagramsSVG: visualize_model, svg
 using Statistics: mean, std, var
 using Serialization: Serialization
 
@@ -22,6 +23,9 @@ using Serialization: Serialization
     # Weighted chains with sampled latents.
     include("latent_hmm.jl")
     include("spatial.jl")
+
+    # Drawing a model.
+    include("structure.jl")
 
     # Fitting in Turing.
     include("turing.jl")

@@ -5,6 +5,19 @@
 # parameters it reads off `data`, so the package places no constraint on what
 # a rate may depend on.
 
+# What was written in `@transitions`, for drawing the model. `rates[k]` goes with
+# `transitions[k]`; with `@survival` it is the rate without the survival factor, and the
+# rows it added have the text "1 - survival". Empty for a spec built by hand.
+# The text is in the type, so that it takes no room in a spec: the sampler copies specs in its
+# inner loop.
+struct SpecSource{rates,survival,death,shared} end
+SpecSource(rates, survival, death, shared) =
+    SpecSource{Tuple(Symbol.(rates)),Symbol(survival),death,Symbol(shared)}()
+SpecSource() = SpecSource(String[], "", nothing, "")
+Base.getproperty(::SpecSource{R,S,D,H}, name::Symbol) where {R,S,D,H} =
+    name === :rates ? String[String(r) for r in R] : name === :survival ? String(S) :
+    name === :death ? D : name === :shared ? String(H) : error("no field $name")
+
 """
     TransitionSpec(states, transitions, rate_fns[, coupling[, shared]])
 
@@ -55,16 +68,19 @@ that reads an aggregate is still exact there.
 
 Build one with [`@transitions`](@ref) rather than calling this directly.
 """
-struct TransitionSpec{RF<:Tuple,C,S}
+struct TransitionSpec{RF<:Tuple,C,S,T<:SpecSource}
     states::Vector{Symbol}
     transitions::Vector{Tuple{Symbol,Symbol}}
     rate_fns::RF
     coupling::C            # a survival-free TransitionSpec, or `nothing`
     shared::S              # `(model, data, i, t) -> values` for every rate, or `nothing`
+    source::T
 end
 # Shorter constructors: no separate coupling view (coupling === nothing means "use
-# the full spec", which is correct whenever there is no survival factor), and no
-# shared step values.
+# the full spec", which is correct whenever there is no survival factor), no
+# shared step values, and no source text.
+TransitionSpec(states, transitions, rate_fns, coupling, shared) =
+    TransitionSpec(states, transitions, rate_fns, coupling, shared, SpecSource())
 TransitionSpec(states, transitions, rate_fns) =
     TransitionSpec(states, transitions, rate_fns, nothing, nothing)
 TransitionSpec(states, transitions, rate_fns, coupling) =
@@ -81,12 +97,15 @@ filled in: a self-transition exists only if it is declared.
 Used by [`latent_hmm_data`](@ref). The other model classes take a
 [`TransitionSpec`](@ref) only.
 """
-struct WeightSpec{RF<:Tuple,S}
+struct WeightSpec{RF<:Tuple,S,T<:SpecSource}
     states::Vector{Symbol}
     transitions::Vector{Tuple{Symbol,Symbol}}
     rate_fns::RF
     shared::S
+    source::T
 end
+WeightSpec(states, transitions, rate_fns, shared) =
+    WeightSpec(states, transitions, rate_fns, shared, SpecSource())
 
 # Rates may be written at three levels of sugar, in decreasing order of brevity:
 #
@@ -244,6 +263,30 @@ function _parse_transition_block(block, args = _RATE_ARGS)
     return transitions, bare_transitions
 end
 
+_no_lines(x) = x
+_no_lines(x::Expr) = x.head == :block && count(a -> !(a isa LineNumberNode), x.args) == 1 ?
+    _no_lines(only(filter(a -> !(a isa LineNumberNode), x.args))) :
+    Expr(x.head, map(_no_lines, filter(a -> !(a isa LineNumberNode), x.args))...)
+
+# The text of each transition as written, in the order of `trs`.
+function _spec_source(trs, bare, block, shared)
+    text(x) = replace(string(_no_lines(x)), r"\s+" => " ")
+    survival, death, died = "", nothing, ""
+    for line in block.args
+        line isa Expr && line.head == :macrocall && line.args[1] == Symbol("@survival") || continue
+        survival = text(line.args[3])
+        died = text(Expr(:call, :-, 1, line.args[3]))
+        d = line.args[4].args[2]
+        death = d isa QuoteNode ? d.value : d
+    end
+    written = bare === nothing ? trs : bare
+    rates = map(trs) do (from, to, _)
+        k = findfirst(t -> t[1] == from && t[2] == to, written)
+        k === nothing ? died : text(written[k][3])
+    end
+    SpecSource(rates, survival, death, shared === nothing ? "" : text(shared))
+end
+
 """
     @survival expr death=:State
 
@@ -364,6 +407,7 @@ macro transitions(args...)
     shared_val = shared_expr === nothing ? :nothing : esc(shared_expr)
 
     trs, bare = _parse_transition_block(block, rate_args)
+    source = _spec_source(trs, bare, block, shared_expr)
     weights && bare !== nothing &&
         error("@survival does not go with :weights; declare the death edges as weights")
     seen_states = unique(vcat(Symbol[t[1] for t in trs], Symbol[t[2] for t in trs]))
@@ -397,6 +441,7 @@ macro transitions(args...)
             Tuple{Symbol,Symbol}[$(trans_pairs...)],
             ($(map(esc, rates)...),),
             $shared_val,
+            $source,
         )
     end
 
@@ -407,6 +452,7 @@ macro transitions(args...)
             ($(map(esc, rates)...),),
             $coupling_expr,
             $shared_val,
+            $source,
         )
     end
 end

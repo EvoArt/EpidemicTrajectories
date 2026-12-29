@@ -133,6 +133,21 @@ Anything else that changes `data` in place must run before the `X` update. Do no
 use it if a parameter matters only in part of its range, such as a changepoint:
 see its docstring.
 
+## Drawing a model
+
+With [StateDiagramsSVG.jl](https://github.com/EvoArt/StateDiagramsSVG.jl) loaded,
+`visualize_model` draws the states and transitions, labelled with the rates as
+they were written:
+
+```julia
+using StateDiagramsSVG
+d = visualize_model(data; names = (S = "Susceptible", I = "Infectious"), pars)
+save_svg("model.svg", d)
+```
+
+`pars` is optional: any plausible parameters, as the rate functions take them. With
+it, the drawing lists the parameters each rate and the observation model read.
+
 ## Status
 
 Under active development. The two-state susceptible/infected model is complete.

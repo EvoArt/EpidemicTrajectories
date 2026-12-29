@@ -62,6 +62,7 @@ include("residuals.jl")
 include("attribution.jl")
 include("diagnostics.jl")
 include("turing.jl")
+include("structure.jl")
 
 # Model specification
 export TransitionSpec, @transitions, @survival
@@ -138,5 +139,8 @@ export pvalue_plot, pvalue_plot!, residual_panel
 
 # Fitting in Turing. `using Turing` enables `trajectory_gibbs`. See turing.jl.
 export TrajectoryBlock, trajectory_gibbs
+
+# What a model is made of. `using StateDiagramsSVG` adds `visualize_model(data)`.
+export model_parts
 
 end # module EpidemicTrajectories

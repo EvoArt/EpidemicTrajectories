@@ -50,7 +50,7 @@ profiling: this alone accounted for the bulk of a ~6x gap between a large
 model's iFFBS sweep and its reference-implementation counterpart, matching the
 same pattern found earlier for `trans_mat`: see the devlog/repro log for both.
 """
-struct EpidemicData{SS,OP,OW,RC,NL,EX<:NamedTuple,AG<:NamedTuple,RF<:Tuple,CP,DS<:Tuple,SH}
+struct EpidemicData{SS,OP,OW,RC,NL,EX<:NamedTuple,AG<:NamedTuple,RF<:Tuple,CP,DS<:Tuple,SH,SRC}
     n_individuals::Int
     n_timepoints::Int
     n_states::Int
@@ -58,15 +58,15 @@ struct EpidemicData{SS,OP,OW,RC,NL,EX<:NamedTuple,AG<:NamedTuple,RF<:Tuple,CP,DS
     group::Vector{Int}
     members_by_group::Dict{Int,Vector{Int}}
     sampling_period::Vector{Tuple{Int,Int}}
-    # both of `TransitionSpec`'s parameters must be bound here. `TransitionSpec`
+    # all of `TransitionSpec`'s parameters must be bound here. `TransitionSpec`
     # gained a second parameter (`C`, the survival-free coupling view) when the
     # coupling fix landed; leaving this as `TransitionSpec{RF}` makes it a UnionAll
     # and so an abstract field, so every `data.trans_mat` read boxes and dispatches at
     # runtime. That field is the hub of the package (`transition_matrix_at!`,
     # `transition_prob`, for every individual at every timepoint), so an abstract
     # type here is the single most expensive instability the struct can have. The
-    # same holds for the third, `SH`, the shared step values.
-    trans_mat::TransitionSpec{RF,CP,SH}
+    # same holds for `SH`, the shared step values, and `SRC`, the text of the rates.
+    trans_mat::TransitionSpec{RF,CP,SH,SRC}
     starting_state::SS
     # The observation model comes in two shapes. `observation_process` returns the
     # whole per-state weight vector (what the filter needs); `observation_weight`

@@ -14,13 +14,13 @@
 Built by [`latent_hmm_data`](@ref). Extras are read as `data.name`; the current
 latent values as `data.latents.name`.
 """
-struct LatentHMMData{K,RF,SH,VF,VT,ST,OB,OS,KF,LD,LS,PE,CD,EX<:NamedTuple}
+struct LatentHMMData{K,RF,SH,SRC,VF,VT,ST,OB,OS,KF,LD,LS,PE,CD,EX<:NamedTuple}
     n_individuals::Int
     n_timepoints::Int
     n_states::Int
     state_space::Vector{Symbol}
     sampling_period::Vector{Tuple{Int,Int}}
-    trans_mat::WeightSpec{RF,SH}
+    trans_mat::WeightSpec{RF,SH,SRC}
     from::Vector{Int}
     to::Vector{Int}
     vfrom::VF                    # the same codes as Vals, so each edge compiles to a fixed slot
@@ -123,7 +123,7 @@ function latent_hmm_data(; n_individuals, n_timepoints, trans_mat::WeightSpec, s
     end
     state = latent_state(latents, n_individuals; init...)
     vfrom = Tuple(Val(a) for a in from); vto = Tuple(Val(b) for b in to)
-    LatentHMMData{K,typeof(trans_mat.rate_fns),typeof(trans_mat.shared),typeof(vfrom),typeof(vto),typeof(starting_state),
+    LatentHMMData{K,typeof(trans_mat.rate_fns),typeof(trans_mat.shared),typeof(trans_mat.source),typeof(vfrom),typeof(vto),typeof(starting_state),
                   typeof(obs),typeof(observation_shared),typeof(shared_key),typeof(latents),
                   typeof(state),typeof(per_evaluation),typeof(cache),typeof(NamedTuple(extras))}(
         n_individuals, n_timepoints, K, states, sp, trans_mat, from, to, vfrom, vto, starting_state, obs,

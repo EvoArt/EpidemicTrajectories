@@ -146,7 +146,8 @@ save_svg("model.svg", d)
 ```
 
 `pars` is optional: any plausible parameters, as the rate functions take them. With
-it, the drawing lists the parameters each rate and the observation model read.
+it, the drawing gives the formula of each rate and of the observation model, taken from
+the source of your functions, and the parameters they read.
 
 ## Status
 

@@ -62,10 +62,11 @@ _with_unit_aggregates(f, data) = f()
 """
     model_parts(data; pars, step_logprob=nothing) -> Vector{NamedTuple}
 
-The parts of a model and the parameters each one reads: a `(; name, moves, reads)` for every
+The parts of a model and the parameters each one reads: a `(; name, moves, reads, formula)` for every
 rate written in `@transitions`, the survival probability, the starting state and the
 observation model. `pars` is a `NamedTuple` of parameters, as the rate functions take it;
-any plausible values will do. Give `step_logprob` if the likelihood has its own (a
+any plausible values will do. `formula` is what the part computes, in lines of text taken from
+the source of its functions; it is empty if they were typed at the REPL. Give `step_logprob` if the likelihood has its own (a
 semi-Markov model): it is a part too, with what it reads beyond the written rates.
 
 The parts are run at some cells of the data and what they read is noted, so a parameter
@@ -76,7 +77,7 @@ function model_parts(data::Union{EpidemicData,LatentHMMData}; pars::NamedTuple, 
     src = spec.source
     cells = _some_cells(data)
     pars = _all_pars(data, pars)
-    parts = NamedTuple{(:name, :moves, :reads),Tuple{String,Vector{Tuple{Symbol,Symbol}},Vector{Symbol}}}[]
+    parts = NamedTuple{(:name, :moves, :reads, :formula),Tuple{String,Vector{Tuple{Symbol,Symbol}},Vector{Symbol},Vector{String}}}[]
     _with_unit_aggregates(data) do
         for text in unique(isempty(src.rates) ? string.("rate ", eachindex(spec.transitions)) : src.rates)
             ks = isempty(src.rates) ? [parse(Int, text[6:end])] : findall(==(text), src.rates)
@@ -89,20 +90,23 @@ function model_parts(data::Union{EpidemicData,LatentHMMData}; pars::NamedTuple, 
                 foreach(f -> _rate(f, sh, m, data, i, t), fns)
             end
             name = died && startswith(text, "1 - ") ? src.survival : text
-            push!(parts, (; name=_rate_label(name), moves=spec.transitions[ks], reads))
+            label = _rate_label(name)
+            formula = isempty(src.rates) ? _formula(fns[1], "rate") : _rate_formula(name, fns[1], label)
+            push!(parts, (; name=label, moves=spec.transitions[ks], reads, formula))
         end
         X = ones(Int, data.n_timepoints, data.n_individuals)
         if step_logprob !== nothing
             moves, reads = _step_reads(step_logprob, data, pars, cells, X)
             name = string(nameof(step_logprob))
-            push!(parts, (; name=startswith(name, "#") ? "step_logprob" : name, moves, reads))
+            push!(parts, (; name=startswith(name, "#") ? "step_logprob" : name, moves, reads,
+                            formula=_formula(step_logprob, name; skip=Symbol.([src.rates; src.survival]))))
         end
         push!(parts, (; name="starting state", moves=Tuple{Symbol,Symbol}[], reads=_reads(pars, cells) do m, i, t
             _start(data, m, X, i, t)
-        end))
+        end, formula=_formula(data.starting_state, "start")))
         push!(parts, (; name="observation", moves=Tuple{Symbol,Symbol}[], reads=_reads(pars, cells) do m, i, t
             _observe(data, m, X, i, t)
-        end))
+        end, formula=_observation_formula(data)))
     end
     parts
 end
@@ -141,6 +145,19 @@ _bare(spec::TransitionSpec) = spec.coupling
 _bare(::WeightSpec) = nothing
 _all_pars(::EpidemicData, pars) = pars
 _all_pars(d::LatentHMMData, pars) = d.per_evaluation === nothing ? pars : merge(pars, d.per_evaluation(pars, d))
+function _observation_formula(data)
+    f = _observation(data)
+    out = _formula(f, "weight")
+    def = _definition(f)
+    data isa EpidemicData && data.observation_weight !== nothing && def !== nothing && length(def.args) == 6 || return out
+    # the states by name: `s == 3` as `s == I`
+    s = def.args[6]
+    named(m) = (k = parse(Int, match(r"\d+$", m).match);
+                k in eachindex(data.state_space) ? replace(m, r"\d+$" => String(data.state_space[k])) : m)
+    map(l -> replace(l, Regex("\\b$s [=!]= \\d+") => named), out)
+end
+_observation(data::EpidemicData) = something(data.observation_weight, data.observation_process)
+_observation(data::LatentHMMData) = data.observation isa _ScalarObs ? data.observation.w : data.observation
 _start(data::EpidemicData, m, X, i, t) = data.starting_state(m, data, X, i, t)
 _start(data::LatentHMMData, m, X, i, t) = data.starting_state(m, data, i)
 function _observe(data::EpidemicData, m, X, i, t)

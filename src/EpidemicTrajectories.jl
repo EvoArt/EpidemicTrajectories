@@ -62,6 +62,7 @@ include("residuals.jl")
 include("attribution.jl")
 include("diagnostics.jl")
 include("turing.jl")
+include("formula.jl")
 include("structure.jl")
 
 # Model specification

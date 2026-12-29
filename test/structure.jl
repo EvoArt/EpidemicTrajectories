@@ -44,6 +44,15 @@ _st_survival(m, d, i, t) = exp(-m.μ)
     @test EpidemicTrajectories._coupled(data, :S, :E)
     @test !EpidemicTrajectories._coupled(data, :S, :D) && !EpidemicTrajectories._coupled(data, :E, :I)
 
+    f = Dict(p.name => p.formula for p in parts)
+    @test f["_st_infection"] == ["M = n_alive[group[i], t]",
+        "if M == 0", "    _st_infection = 0.0", "else",
+        "    _st_infection = 1 - exp(-(α[group[i]] + (β * n_inf[group[i], t]) / M))"]
+    @test f["_st_progression"] == ["_st_progression = 1 - exp(-1 / τ)"]
+    @test f["_st_survival"] == ["_st_survival = exp(-μ)"]
+    @test f["starting state"] == ["start = [1 - ν, ν, 0.0, 0.0]"]
+    @test f["observation"] == ["weight = (se if s == I, else 1 - sp)"]
+
     # a step function of its own: time already spent in E
     function sojourn(m, d, X, i, t)
         X[t, i] == 2 || return EpidemicTrajectories.default_step_logprob(m, d, X, i, t)
@@ -70,6 +79,52 @@ _st_survival(m, d, i, t) = exp(-m.μ)
     parts = model_parts(make(shared); pars)
     @test parts[1].name == "(1 - shared.die) * model.β" && parts[1].reads == [:β, :μ]
     @test parts[2].reads == [:μ]
+end
+
+const _ST_ON, _ST_OFF, _ST_KIND = true, false, "a"
+_st_two(p, x; twice=false) = twice ? 2 * p.β * x : p.β * x
+_st_rate(p, x, y) = p.μ + x * p.α[y]
+function _st_guarded(p, x)
+    (_ST_OFF && x == 2) || return p.μ * x
+    p.idle
+end
+@inline function _st_long(model, data, i, t)
+    T = promote_type(typeof(model.β), Float64)
+    @inbounds begin
+        g = data.group[i]
+        g == 0 && return zero(T)
+        unused = g + 1
+        x = _st_rate(model, _st_two(model, 3; twice=true), g)
+        y = if _ST_ON
+            z = x + 1
+            z^2
+        else
+            model.idle
+        end
+        if data.sex[i] == 2
+            y = y * (_ST_KIND == "a" ? model.τ : model.idle)
+        end
+        for j in 1:2, k in 1:3
+            y += j * k
+        end
+        convert(T, -expm1(-y) + _st_guarded(model, g) + max(i, t))
+    end
+end
+
+@testset "formulas" begin
+    @test EpidemicTrajectories._formula(_st_long, "r") == [
+        "g = group[i]", "r = 0 if g == 0", "x = _st_rate", "z = x + 1", "y = z ^ 2",
+        "y = y * τ if sex[i] == 2", "for j in 1:2, k in 1:3", "    y += j * k",
+        "r = (1 - exp(-y)) + _st_guarded + max(i, t)",
+        "_st_two = 2 * β * 3", "_st_rate = μ + _st_two * α[g]", "_st_guarded = μ * g"]
+    @test EpidemicTrajectories._formula(_st_long, "r"; skip=(:_st_rate, :_st_guarded, :_st_two))[end] == "r = (1 - exp(-y)) + _st_guarded + max(i, t)"
+    @test length(EpidemicTrajectories._formula(_st_long, "r"; most=3)) == 4
+    ladder = (m, d, X, i, t, s) -> s == 4 ? 1.0 : d.y[t, i] == 1 ? (s == 3 ? m.θ : 1 - m.φ) : m.φ
+    @test EpidemicTrajectories._formula(ladder, "w") == ["if s == 4", "    w = 1.0", "else if y[t, i] == 1",
+        "    w = (θ if s == 3, else 1 - φ)", "else", "    w = φ"] ||
+        EpidemicTrajectories._formula(ladder, "w") == ["w = (1.0 if s == 4, else (θ if s == 3, else 1 - φ) if y[t, i] == 1, else φ))"]
+    @test EpidemicTrajectories._formula(eval(:((m, d) -> m.a)), "w") isa Vector{String}
+    @test EpidemicTrajectories._rate_formula("1 / model.m", _st_long, "r") == String[]
 end
 
 @testset "drawing a model" begin

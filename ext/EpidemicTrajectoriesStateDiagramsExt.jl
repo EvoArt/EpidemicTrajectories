@@ -15,7 +15,7 @@ Draw the states and transitions of `data` (from [`epidemic_data`](@ref) or
 [`latent_hmm_data`](@ref)), labelled with the rates as written in `@transitions`.
 
 - `pars`: a `NamedTuple` of parameters, as the rate functions take it. With it, a card for
-  each part of the model lists the parameters it reads (see [`model_parts`](@ref), also for `step_logprob`).
+  each part of the model gives its formula and the parameters it reads (see [`model_parts`](@ref), also for `step_logprob`).
 - `names`: what to call the states, e.g. `(S="Susceptible", I="Infectious")`.
 - `cards`: more cards, `(title, lines)`.
 
@@ -26,7 +26,7 @@ function visualize_model(data::ModelData; pars=nothing, step_logprob=nothing, na
     all_cards = NamedTuple[]
     if pars !== nothing
         for p in model_parts(data; pars, step_logprob)
-            isempty(p.reads) || push!(all_cards, part_card(p, string.(p.reads)))
+            isempty(p.reads) && isempty(p.formula) || push!(all_cards, part_card(p, string.(p.reads)))
         end
     end
     append!(all_cards, latent_cards(data))
@@ -39,7 +39,7 @@ visualize_model(spec::Spec; names=(;), title="Transition model") =
 function part_card(p, lines)
     note = length(p.moves) > 3 ? "$(length(p.moves)) transitions" :
            join(("$a to $b" for (a, b) in p.moves), ", ")
-    (; title=clip(p.name, 34), lines, note)
+    (; title=clip(p.name, 34), lines, note, p.formula)
 end
 
 latent_cards(::EpidemicData) = NamedTuple[]

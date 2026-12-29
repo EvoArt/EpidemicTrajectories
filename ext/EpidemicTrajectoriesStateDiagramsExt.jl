@@ -47,7 +47,7 @@ function latent_cards(data)
     lines = [string(k, ": ", describe(v)) for (k, v) in pairs(data.latent_decls)]
     isempty(lines) ? NamedTuple[] : [(; title="latent variables", lines)]
 end
-describe(k::Field) = "$(k.dim) values per individual at each of $(k.n)"
+describe(k::Field) = "$(k.dim == 1 ? "one value" : "$(k.dim) values") per individual at each of $(k.n)"
 describe(k::PerIndividual) = "one value per individual"
 describe(k) = "shared"
 

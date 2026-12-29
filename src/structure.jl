@@ -63,8 +63,8 @@ _with_unit_aggregates(f, data) = f()
     model_parts(data; pars, step_logprob=nothing) -> Vector{NamedTuple}
 
 The parts of a model and the parameters each one reads: a `(; name, moves, reads, formula)` for every
-rate written in `@transitions`, the survival probability, the starting state and the
-observation model. `pars` is a `NamedTuple` of parameters, as the rate functions take it;
+rate written in `@transitions`, the `@shared` values, the survival probability, the starting
+state and the observation model. `pars` is a `NamedTuple` of parameters, as the rate functions take it;
 any plausible values will do. `formula` is what the part computes, in lines of text taken from
 the source of its functions; it is empty if they were typed at the REPL. Give `step_logprob` if the likelihood has its own (a
 semi-Markov model): it is a part too, with what it reads beyond the written rates.
@@ -85,14 +85,19 @@ function model_parts(data::Union{EpidemicData,LatentHMMData}; pars::NamedTuple, 
             # the rate without its survival factor, when there is one
             from = !died && _bare(spec) !== nothing ? _bare(spec) : spec
             fns = [from.rate_fns[findfirst(==(spec.transitions[k]), from.transitions)] for k in ks]
+            shares = _uses_shared(fns, from.shared, pars, data, cells)
             reads = _reads(pars, cells) do m, i, t
-                sh = _step_shared(from.shared, m, data, i, t)
+                sh = _step_shared(from.shared, shares ? m : pars, data, i, t)
                 foreach(f -> _rate(f, sh, m, data, i, t), fns)
             end
             name = died && startswith(text, "1 - ") ? src.survival : text
             label = _rate_label(name)
             formula = isempty(src.rates) ? _formula(fns[1], "rate") : _rate_formula(name, fns[1], label)
             push!(parts, (; name=label, moves=spec.transitions[ks], reads, formula))
+        end
+        if spec.shared !== nothing
+            reads = _reads((m, i, t) -> _step_shared(spec.shared, m, data, i, t), pars, cells)
+            push!(parts, (; name="shared", moves=Tuple{Symbol,Symbol}[], reads, formula=_formula(spec.shared, "shared")))
         end
         X = ones(Int, data.n_timepoints, data.n_individuals)
         if step_logprob !== nothing
@@ -109,6 +114,27 @@ function model_parts(data::Union{EpidemicData,LatentHMMData}; pars::NamedTuple, 
         end, formula=_observation_formula(data)))
     end
     parts
+end
+
+# Do any of the rates read what `@shared` gives them? If it cannot be told, yes.
+function _uses_shared(fns, shared, pars, data, cells)
+    shared === nothing && return false
+    tried = false
+    for (i, t) in cells
+        sh = _step_shared(shared, pars, data, i, t)
+        sh === nothing && continue
+        sh isa NamedTuple || return true
+        seen = Set{Symbol}()
+        try
+            foreach(f -> _rate(f, _Reads(sh, seen), pars, data, i, t), fns)
+        catch err
+            err isa InterruptException && rethrow()
+            return true
+        end
+        isempty(seen) || return true
+        tried = true
+    end
+    !tried
 end
 
 # The moves a step function scores with parameters the written rates do not read, and those.

@@ -255,14 +255,20 @@ _flat(x::Expr) = x.head == :if && length(x.args) == 3 ?
 
 # Lines for a function's body; the value is written as `name = ...`.
 _simple(x) = !(x isa Expr) || !(x.head in (:block, :for, :while, :return)) && all(_simple, x.args)
+_is_named(x) = x isa Expr && x.head == :tuple && length(x.args) == 1 && x.args[1] isa Expr && x.args[1].head == :parameters
 function _body_lines!(out, x, name, pad, last; ladder=false)
     line(s) = push!(out, pad * s)
-    if x isa Expr && x.head == :block
+    if name == "shared" && last && _is_named(x)
+        for a in x.args[1].args
+            k, v = a isa Expr && a.head == :kw ? a.args : (a, a)
+            _simple(v) ? line("shared.$k = $(_show_expr(v))") : _body_lines!(out, v, "shared.$k", pad, true)
+        end
+    elseif x isa Expr && x.head == :block
         for (k, a) in enumerate(x.args)
             _body_lines!(out, a, name, pad, last && k == length(x.args))
         end
     elseif x isa Expr && x.head == :return
-        _simple(x.args[1]) ? line("$name = $(_show_expr(x.args[1]))") : _body_lines!(out, x.args[1], name, pad, true)
+        _simple(x.args[1]) && !_is_named(x.args[1]) ? line("$name = $(_show_expr(x.args[1]))") : _body_lines!(out, x.args[1], name, pad, true)
     elseif x isa Expr && x.head == :if && !(!ladder && last && length(x.args) == 3 && all(_simple, x.args) && length(_show_expr(x)) < 70)
         inner = String[]
         _body_lines!(inner, x.args[2], name, "", last)

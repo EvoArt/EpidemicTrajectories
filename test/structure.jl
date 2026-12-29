@@ -5,6 +5,8 @@ _st_infection(m, d, i, t) = (M = d.aggregates.n_alive[d.group[i], t]; M == 0 ? 0
 _st_progression(m, d, i, t) = -expm1(-1 / m.τ)
 _st_survival(m, d, i, t) = exp(-m.μ)
 
+_st_shared(model, data, i, t) = (x = model.β * t; return (; x, die=1 - exp(-(model.μ + x))))
+
 @testset "model structure" begin
     spec = @transitions [:S, :E, :I, :D] begin
         @survival _st_survival death=:D
@@ -79,6 +81,18 @@ _st_survival(m, d, i, t) = exp(-m.μ)
     parts = model_parts(make(shared); pars)
     @test parts[1].name == "(1 - shared.die) * model.β" && parts[1].reads == [:β, :μ]
     @test parts[2].reads == [:μ]
+    @test parts[3].name == "shared" && parts[3].reads == [:μ]
+    @test parts[3].formula == ["shared.die = μ"]
+
+    # only what a rate takes from them counts towards it
+    shared = @transitions [:S, :E, :I, :D] begin
+        @shared _st_shared
+        S -> E = (model, data, i, t, shared) -> model.β
+        E -> D = shared.die
+    end
+    parts = model_parts(make(shared); pars)
+    @test [p.reads for p in parts[1:3]] == [[:β], [:β, :μ], [:β, :μ]]
+    @test parts[3].formula == ["x = β * t", "shared.x = x", "shared.die = 1 - exp(-(μ + x))"]
 end
 
 const _ST_ON, _ST_OFF, _ST_KIND = true, false, "a"
